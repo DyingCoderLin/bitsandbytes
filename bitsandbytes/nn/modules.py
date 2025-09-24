@@ -522,7 +522,7 @@ class Linear4bit(nn.Linear):
         # IPEX CPU will change weight to 4D so don't need transpose
         weight = self.weight.t() if self.weight.dim() == 2 else self.weight
 
-        return bnb.matmul_4bit(x, weight, bias=bias, quant_state=self.weight.quant_state).to(inp_dtype)
+        return bnb.matmul_4bit(A=x, weight, bias=bias, quant_state=self.weight.quant_state).to(inp_dtype)
 
 
 class LinearFP4(Linear4bit):

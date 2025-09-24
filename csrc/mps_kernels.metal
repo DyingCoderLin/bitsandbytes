@@ -115,3 +115,33 @@ kernel void quantize(device float* code [[buffer(0)]],
     }
   }
 }
+
+// Dequantization kernel - converts uint8 back to float using blockwise scaling
+// Parameter order must match the C++ code:
+// [0]: code (unused but passed), [1]: A, [2]: absmax, [3]: out, [4]: blocksize, [5]: n
+
+kernel void dequantize(constant float* code [[buffer(0)]],        // unused but must match C++ parameter order
+                       constant uchar* A [[buffer(1)]],           // quantized input data
+                       constant float* absmax [[buffer(2)]],      // per-block scaling factors
+                       device float* out [[buffer(3)]],           // output buffer
+                       constant long& blocksize [[buffer(4)]],    // block size
+                       constant long& n [[buffer(5)]],            // total number of elements
+                       uint tid [[thread_position_in_grid]]) {
+
+    if (tid >= n) return;
+
+    // Calculate which block this thread belongs to
+    long block = tid / blocksize;
+
+    // Bounds check for absmax array
+    long total_blocks = (n + blocksize - 1) / blocksize;
+    if (block >= total_blocks) return;
+
+    float scale = absmax[block];
+
+    // Dequantize using the same formula as CPU implementation:
+    // normalized = (A[i] - 128.0) / 127.0
+    // out[i] = normalized * scale
+    float normalized = ((float)A[tid] - 128.0f) / 127.0f;
+    out[tid] = normalized * scale;
+}

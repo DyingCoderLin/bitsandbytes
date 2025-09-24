@@ -17,6 +17,19 @@ from bitsandbytes.utils import _reverse_4bit_compress_format, pack_dict_to_tenso
 
 from .cextension import HIP_ENVIRONMENT, ipex_cpu, ipex_xpu, lib
 
+# 1. 加载 dylib
+lib_mps = ct.CDLL("/Users/powerinfer/workspace_FIVES/bitsandbytes/bitsandbytes/libbitsandbytes_mps.dylib")
+
+lib_mps.dequantize_blockwise_mps.argtypes = [
+    np.ctypeslib.ndpointer(dtype=np.float32, flags="C_CONTIGUOUS"),  # code
+    np.ctypeslib.ndpointer(dtype=np.uint8, flags="C_CONTIGUOUS"),    # A
+    np.ctypeslib.ndpointer(dtype=np.float32, flags="C_CONTIGUOUS"),  # absmax
+    np.ctypeslib.ndpointer(dtype=np.float32, flags="C_CONTIGUOUS"),  # out
+    ct.c_longlong,  # blocksize
+    ct.c_longlong,  # n
+]
+lib_mps.dequantize_blockwise_mps.restype = None
+
 name2qmap = {}
 
 """C FUNCTIONS FOR OPTIMIZERS"""
@@ -711,7 +724,6 @@ def dequantize_blockwise(
     absmax: Optional[torch.Tensor] = None,
     code: Optional[torch.Tensor] = None,
     out: Optional[torch.Tensor] = None,
-    blocksize: int = 4096,
     nested=False,
 ) -> torch.Tensor:
     """Dequantize a tensor in blocks of values.
@@ -773,13 +785,28 @@ def dequantize_blockwise(
         )
         return out
 
-    return torch.ops.bitsandbytes.dequantize_blockwise.default(
-        A,
-        absmax,
-        quant_state.code.to(A.device),
-        quant_state.blocksize,
-        quant_state.dtype,
+    # return torch.ops.bitsandbytes.dequantize_blockwise_mps.default(
+    #     A,
+    #     absmax,
+    #     quant_state.code.to(A.device),
+    #     quant_state.blocksize,
+    #     quant_state.dtype,
+    # )
+    out_np = np.zeros(A.numel(), dtype=np.float32)
+    absmax_np = np.zeros(( (A.numel() + quant_state.blocksize - 1) // quant_state.blocksize, ), dtype=np.float32)
+
+    # 在
+    lib_mps.dequantize_blockwise_mps(
+        np.ascontiguousarray(quant_state.code.cpu().numpy(), dtype=np.float32),
+        np.ascontiguousarray(A.cpu().numpy(), dtype=np.uint8),
+        absmax_np,
+        out_np,
+        ct.c_longlong(quant_state.blocksize),
+        ct.c_longlong(A.numel())
     )
+
+    out = torch.from_numpy(out_np).to(A.device)
+    return out
 
 
 def get_4bit_type(typename, device=None, blocksize=64):
